@@ -21,6 +21,12 @@ Sistema de acceso y registro de clientes para un taller mecánico: autenticació
 
 Las acciones administrativas reciben una justificación y se registran con el usuario responsable en `audit_log`.
 
+## Frontend en Vue 3
+
+La interfaz utiliza Vue 3 con Composition API, JSX y Vite. Los componentes visuales de Bootstrap están implementados para Vue en `frontend/src/ui.jsx`. Los módulos de acceso, clientes, talleres y vehículos conservan sus endpoints de Express y MySQL.
+
+Para compilar la interfaz: `npm run build --prefix frontend`. JSX se compila con `@vitejs/plugin-vue-jsx`; no se requiere React.
+
 ## Arranque local
 
 1. Copia `.env.example` a `.env` y cambia `JWT_SECRET` y la clave inicial.
@@ -67,7 +73,7 @@ La Fase 3 se incorpora sin alterar las fases anteriores. Agrega administración 
 | Recepcionista | Registra clientes y consulta los correspondientes a sus talleres asignados. |
 | Cliente | Se autorregistra y administra exclusivamente `Mi perfil`. |
 
-Las opciones se limitan en React y cada endpoint vuelve a validar JWT, rol y permisos en Express. Ocultar un botón no concede acceso.
+Las opciones se limitan en Vue 3 y cada endpoint vuelve a validar JWT, rol y permisos en Express. Ocultar un botón no concede acceso.
 
 ## Tablas y datos agregados en Fase 3
 
@@ -97,7 +103,7 @@ Las opciones se limitan en React y cada endpoint vuelve a validar JWT, rol y per
 
 ## Flujo de la Fase 3
 
-`Vista React -> API Express -> JWT / Roles -> Facade -> Repository -> MySQL`
+`Vista Vue 3 -> API Express -> JWT / Roles -> Facade -> Repository -> MySQL`
 
 La vista captura o consulta información. La API autoriza la sesión; el Facade aplica reglas, normalización y validaciones; el Repository ejecuta consultas seguras; MySQL conserva expedientes, relaciones, actividades y caché postal. El [diagrama interactivo](docs/diagrama-interactivo-clientes.html) permite recorrer cada paso de forma visual.
 
@@ -123,3 +129,41 @@ Después de ejecutar las migraciones de Fases 1 y 2, aplica una vez y en este or
 2. `database/migrations/20261006_sepomex_persistent_cache.sql`
 
 En una instalación nueva, `database/schema.sql` ya incluye la estructura completa.
+
+---
+
+# Taller Oro · Módulo de Vehículos
+
+Extensión de Clientes y Talleres, separada de la documentación anterior.
+
+- [Funcionalidades, roles, tablas, métodos, diagrama y endpoints](docs/modulo-vehiculos.md)
+- [Migración de Vehículos y catálogo relacionado](database/migrations/20261008_vehicle_module.sql)
+
+| Apartado | Resultado |
+|---|---|
+| Clientes → ASOCIAR VEHÍCULO | Registro nuevo o asociación de existente para clientes ACTIVO. |
+| Vehículos | Consulta paginada desde backend, búsqueda, filtros, orden y taller asociado. |
+| Catálogo de vehículos | Marca → Modelo → Año → Versión desde MySQL; estatus administrables. |
+| Seguridad | Solo Administrador y Recepcionista autorizados; alcance por taller, VIN/placa únicos y auditoría transaccional. |
+
+## Checklists, órdenes y datos de demostración
+
+Con MySQL iniciado y el esquema de Clientes y Talleres aplicado, ejecuta:
+
+```bash
+npm --prefix backend run setup:workshop
+```
+
+El comando instala la migración de reparaciones y agrega **Servicios Rojas** y **Atocervicio**, además de un catálogo inicial de vehículos. Los talleres nuevos quedan con domicilio y datos fiscales provisionales para completar desde Talleres. Si la base es anterior al módulo de Vehículos, el comando aplica sus migraciones pendientes.
+
+Para cargar **50 expedientes ficticios y 50 vehículos asociados**, usa:
+
+```bash
+npm --prefix backend run setup:workshop -- --demo --update-admin
+```
+
+La opción `--update-admin` crea o actualiza la contraseña del administrador indicado por `INITIAL_SYSTEM_ADMIN_EMAIL`, usando `INITIAL_BOSS_PASSWORD`. Ambas variables se leen del entorno o del archivo local `.env`. Omite esa opción si la cuenta ya está configurada. Los datos de demostración son opcionales y el comando puede repetirse sin duplicarlos.
+
+En **Clientes → Registrar cliente** se da de alta un expediente y se puede asociar a un taller. En **Vehículos → Registrar o asociar vehículo** se elige el cliente activo. **Catálogo de vehículos** consulta Wenmar Open mediante la API del taller y permite guardar versiones en MySQL o capturarlas manualmente.
+
+En **Checklists**, selecciona un vehículo y guarda los resultados de la revisión. **Generar orden** asigna un folio que se consulta en **Órdenes de trabajo**. Administrador y Recepción pueden generar órdenes. Mecánica puede guardar checklists para vehículos de sus talleres asignados.

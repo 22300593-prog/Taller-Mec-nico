@@ -97,7 +97,7 @@ export class CustomerRepository {
     const [rows] = await this.db.execute(
       `SELECT id,
         CASE WHEN curp = ? THEN 'esa CURP' WHEN rfc = ? THEN 'ese RFC'
-          WHEN LOWER(personal_email) = LOWER(?) THEN 'ese email' ELSE 'ese teléfono' END AS \`match\`
+          WHEN LOWER(personal_email) = LOWER(?) THEN 'ese email' ELSE 'ese teléfono' END duplicateField
        FROM customers
        WHERE (curp = ? OR rfc = ? OR LOWER(personal_email) = LOWER(?) OR personal_phone = ?)
          AND (? IS NULL OR id <> ?) LIMIT 1`,
@@ -106,14 +106,22 @@ export class CustomerRepository {
     return rows[0] || null;
   }
 
-  async createPhase3(customer) {
+  async createPhase3(customer, workshopId = null, afterInsert) {
     const fullName = `${customer.firstNames} ${customer.firstLastName} ${customer.secondLastName}`;
-    const [result] = await this.db.execute(
+    const connection = await this.db.getConnection();
+    try {
+    await connection.beginTransaction();
+    const [result] = await connection.execute(
       `INSERT INTO customers(user_id,full_name,first_names,first_last_name,second_last_name,curp,rfc,alternate_contact,additional_contact_name,additional_contact_email,additional_contact_phone,age,birth_date,personal_phone,work_phone,personal_email,street,neighborhood,municipality,locality,state,postal_code,photo_filename,status)
        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ACTIVE')`,
       [customer.userId,fullName,customer.firstNames,customer.firstLastName,customer.secondLastName,customer.curp,customer.rfc,customer.additionalContactName,customer.additionalContactName,customer.additionalContactEmail,customer.additionalContactPhone,customer.age,customer.birthDate,customer.personalPhone,customer.workPhone,customer.personalEmail,customer.street,customer.neighborhood,customer.municipality,customer.locality,customer.state,customer.postalCode,customer.photoFilename]
     );
+    if (workshopId) await connection.execute('INSERT INTO customer_workshops(customer_id,workshop_id) VALUES(?,?)', [result.insertId, workshopId]);
+    await afterInsert?.(connection, result.insertId, customer);
+    await connection.commit();
     return result.insertId;
+    } catch (error) { await connection.rollback(); throw error; }
+    finally { connection.release(); }
   }
 
   async updatePhase3(id, customer) {
@@ -144,5 +152,35 @@ export class CustomerRepository {
   async setStatus(id, status) { const [result] = await this.db.execute('UPDATE customers SET status=? WHERE id=?', [status, id]); return result.affectedRows > 0; }
   async findByUserId(userId) { const [rows] = await this.db.execute(`SELECT id,user_id userId,full_name fullName,first_names firstNames,first_last_name firstLastName,second_last_name secondLastName,curp,rfc,birth_date birthDate,age,personal_email personalEmail,personal_phone personalPhone,work_phone workPhone,street,neighborhood,municipality,locality,state,postal_code postalCode,additional_contact_name additionalContactName,additional_contact_email additionalContactEmail,additional_contact_phone additionalContactPhone,status,photo_filename photoFilename FROM customers WHERE user_id=?`, [userId]); return rows[0] || null; }
   async workshopIds(id) { const [rows] = await this.db.execute('SELECT workshop_id workshopId FROM customer_workshops WHERE customer_id=?', [id]); return rows.map((row) => row.workshopId); }
-  async replaceWorkshop(id, workshopId) { await this.db.execute('DELETE FROM customer_workshops WHERE customer_id=?', [id]); await this.db.execute('INSERT INTO customer_workshops(customer_id,workshop_id) VALUES(?,?)', [id,workshopId]); }
+  async canAccess(id, user) {
+    if (user.roleCode === 'SYSTEM_ADMIN') return true;
+    const [rows] = await this.db.execute('SELECT 1 FROM customer_workshops cw JOIN user_workshops uw ON uw.workshop_id=cw.workshop_id WHERE cw.customer_id=? AND uw.user_id=? LIMIT 1', [id, user.id]);
+    return rows.length > 0;
+  }
+  async authorizedWorkshops(user) {
+    const [rows] = await this.db.execute("SELECT w.id,w.name FROM workshops w JOIN user_workshops uw ON uw.workshop_id=w.id WHERE uw.user_id=? AND w.status='ACTIVE' AND w.active=1 ORDER BY w.name", [user.id]);
+    return rows;
+  }
+  async workshopAllowed(id, user) {
+    if (!/^\d+$/.test(String(id))) return false;
+    const [rows] = await this.db.execute("SELECT w.id FROM workshops w WHERE w.id=? AND w.status='ACTIVE' AND w.active=1 AND (?='SYSTEM_ADMIN' OR EXISTS(SELECT 1 FROM user_workshops uw WHERE uw.workshop_id=w.id AND uw.user_id=?))", [id,user.roleCode,user.id]);
+    return rows.length > 0;
+  }
+  async replaceWorkshop(id, workshopId) {
+    const connection = await this.db.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.execute('SELECT id FROM customers WHERE id=? FOR UPDATE', [id]);
+      await connection.execute('DELETE FROM customer_workshops WHERE customer_id=?', [id]);
+      await connection.execute('INSERT INTO customer_workshops(customer_id,workshop_id) VALUES(?,?)', [id,workshopId]);
+      await connection.commit();
+    } catch (error) { await connection.rollback(); throw error; }
+    finally { connection.release(); }
+  }
+  async associateWorkshop(id, workshopId) {
+    const [existing] = await this.db.execute('SELECT 1 FROM customer_workshops WHERE customer_id=? AND workshop_id=?', [id,workshopId]);
+    if (existing.length) return false;
+    await this.db.execute('INSERT INTO customer_workshops(customer_id,workshop_id) VALUES(?,?)', [id,workshopId]);
+    return true;
+  }
 }

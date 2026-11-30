@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { CURP_PATTERN, RFC_PATTERN, calculateAge, fail, requiredText, validEmail, validPhone, validPostalCode } from '../../shared/customerValidation.js';
@@ -33,16 +33,22 @@ export class CustomerAdministrationFacade {
     };
   }
 
-  async create(input, photo, userId = null) {
+  async create(input, photo, userId = null, workshopId = null, afterInsert) {
     const customer = this.normalize(input);
     if (!photo || !['image/jpeg', 'image/png', 'image/webp'].includes(photo.mimetype)) fail('La fotografía del cliente es obligatoria y debe ser JPG, PNG o WEBP.');
     const duplicate = await this.repository.findPhase3Duplicate(customer);
-    if (duplicate) return { ok: false, statusCode: 409, message: `Ya existe un cliente con ${duplicate.match}.` };
+    if (duplicate) return { ok: false, statusCode: 409, message: `Ya existe un cliente con ${duplicate.duplicateField}.` };
     await mkdir(this.photosDirectory, { recursive: true });
     const photoFilename = `${crypto.randomUUID()}${({ 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' })[photo.mimetype]}`;
     await writeFile(path.join(this.photosDirectory, photoFilename), photo.buffer);
-    const id = await this.repository.createPhase3({ ...customer, photoFilename, userId });
-    return { ok: true, id, customer };
+    try {
+      const id = await this.repository.createPhase3({ ...customer, photoFilename, userId }, workshopId, afterInsert);
+      return { ok: true, id, customer };
+    } catch (error) {
+      await unlink(path.join(this.photosDirectory, photoFilename)).catch(cleanupError => console.error('No se pudo limpiar la foto del alta:', cleanupError.code));
+      if (error.code === 'ER_DUP_ENTRY') fail('El cliente ya está registrado. Revisa su CURP, RFC, correo o teléfono.', 409);
+      throw error;
+    }
   }
 
   async update(id, input, actor, photo = null) {
@@ -51,7 +57,7 @@ export class CustomerAdministrationFacade {
     if (actor.roleCode === 'CLIENT' && Number(existing.userId) !== Number(actor.id)) return { ok: false, statusCode: 403, message: 'No puedes editar otro expediente.' };
     const customer = this.normalize(input);
     const duplicate = await this.repository.findPhase3Duplicate(customer, id);
-    if (duplicate) return { ok: false, statusCode: 409, message: `Ya existe un cliente con ${duplicate.match}.` };
+    if (duplicate) return { ok: false, statusCode: 409, message: `Ya existe un cliente con ${duplicate.duplicateField}.` };
     let photoFilename = null;
     if (photo) {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(photo.mimetype)) fail('La fotografía debe ser JPG, PNG o WEBP.');

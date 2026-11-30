@@ -2,7 +2,14 @@ import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import { db } from './db.js';
 
-const secret = () => process.env.JWT_SECRET || 'solo-desarrollo-cambiar-en-produccion';
+const developmentSecret = crypto.randomBytes(32).toString('hex');
+const secret = () => {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT) {
+    throw new Error('Configura JWT_SECRET para habilitar las sesiones.');
+  }
+  return developmentSecret;
+};
 export const tokenFor = (user) => jwt.sign({ sub: user.id, role: user.roleCode }, secret(), { expiresIn: '8h' });
 
 export async function authenticate(req, res, next) {
@@ -32,8 +39,8 @@ export const allowRoles = (...roleCodes) => (req, res, next) =>
     ? next()
     : res.status(403).json({ message: 'Tu rol no está autorizado para esta acción.' });
 
-export const audit = async (actorId, action, entityType, entityId, justification, before = null, after = null) => {
-  await db.execute('INSERT INTO audit_log (actor_id,action,entity_type,entity_id,justification,before_data,after_data) VALUES (?,?,?,?,?,?,?)',
+export const audit = async (actorId, action, entityType, entityId, justification, before = null, after = null, executor = db) => {
+  await executor.execute('INSERT INTO audit_log (actor_id,action,entity_type,entity_id,justification,before_data,after_data) VALUES (?,?,?,?,?,?,?)',
     [actorId, action, entityType, entityId, justification, before && JSON.stringify(before), after && JSON.stringify(after)]);
 };
 

@@ -97,7 +97,7 @@ export class CustomerRepository {
     const [rows] = await this.db.execute(
       `SELECT id,
         CASE WHEN curp = ? THEN 'esa CURP' WHEN rfc = ? THEN 'ese RFC'
-          WHEN LOWER(personal_email) = LOWER(?) THEN 'ese email' ELSE 'ese teléfono' END match
+          WHEN LOWER(personal_email) = LOWER(?) THEN 'ese email' ELSE 'ese teléfono' END AS \`match\`
        FROM customers
        WHERE (curp = ? OR rfc = ? OR LOWER(personal_email) = LOWER(?) OR personal_phone = ?)
          AND (? IS NULL OR id <> ?) LIMIT 1`,

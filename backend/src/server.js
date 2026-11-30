@@ -7,11 +7,12 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { mkdirSync } from 'node:fs';
 import multer from 'multer';
-import 'dotenv/config';
 import { db } from './db.js';
 import { authenticate, allow, allowRoles, audit, hashResetToken, tokenFor } from './auth.js';
 import { CustomerRepository } from './modules/customers/customerRepository.js';
 import { CustomerAdministrationFacade } from './modules/customers/customerAdministrationFacade.js';
+import { repairRoutes } from './modules/repairs/repairRoutes.js';
+import { vehicleRoutes } from './modules/vehicles/vehicleRoutes.js';
 import { WorkshopFacade } from './modules/workshops/workshopFacade.js';
 import { WorkshopRepository } from './modules/workshops/workshopRepository.js';
 import { PostalDirectoryFacade } from './modules/postal/postalDirectoryFacade.js';
@@ -33,6 +34,8 @@ const customerAdministration = new CustomerAdministrationFacade(customerReposito
 const workshopRepository = new WorkshopRepository(db);
 const workshopFacade = new WorkshopFacade(workshopRepository);
 const postalDirectory = new PostalDirectoryFacade(new SepomexRepository(db));
+app.use('/api/vehicles', vehicleRoutes(db));
+app.use('/api/repairs', repairRoutes(db));
 export const MAX_TALLER_IMAGE_SIZE = 15 * 1024 * 1024 * 1024;
 const customerPhotoUpload = multer({
   storage: multer.memoryStorage(),
@@ -57,7 +60,7 @@ const uploadWorkshopPhoto = (req, res, next) => workshopPhotoUpload.single('phot
   if (error.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ message: 'La fotografía del taller supera el límite configurado.' });
   return res.status(400).json({ message: 'No se pudo procesar la fotografía del taller.' });
 });
-const customerActivity = (userId, customerId, workshopId, action, description) => db.execute(
+const customerActivity = (userId, customerId, workshopId, action, description, executor = db) => executor.execute(
   'INSERT INTO actividades_clientes(usuario_id,cliente_id,taller_id,accion,descripcion) VALUES(?,?,?,?,?)',
   [userId, customerId, workshopId, action, description]
 );
@@ -67,14 +70,18 @@ async function currentUser(id) {
     FROM users u JOIN roles r ON r.id=u.role_id LEFT JOIN role_permissions rp ON rp.role_id=r.id LEFT JOIN permissions p ON p.id=rp.permission_id WHERE u.id=? GROUP BY u.id,u.full_name,u.email,u.active,r.code,r.name`, [id]);
   const u = rows[0]; return u && { ...u, permissions: u.permissions?.split(',').filter(Boolean) || [] };
 }
+const administratorEmail = process.env.INITIAL_SYSTEM_ADMIN_EMAIL || process.env.INITIAL_BOSS_EMAIL || 'jefe@talleroro.local';
+
 async function ensureSystemAdministrator() {
   const [found] = await db.execute(`SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id WHERE r.code='SYSTEM_ADMIN' LIMIT 1`);
   if (!found.length) {
     const password = process.env.INITIAL_BOSS_PASSWORD;
-    if (!password) throw new Error('Configura INITIAL_BOSS_PASSWORD.');
+    if (!password) {
+      throw new Error('Configura INITIAL_BOSS_PASSWORD para crear el primer administrador.');
+    }
     const hash = await bcrypt.hash(password, 12);
     await db.execute(`INSERT INTO users(full_name,email,password_hash,role_id) SELECT ?,?, ?,id FROM roles WHERE code='SYSTEM_ADMIN'`,
-      ['Administrador del Sistema', process.env.INITIAL_SYSTEM_ADMIN_EMAIL || process.env.INITIAL_BOSS_EMAIL || 'jefe@talleroro.local', hash]);
+      ['Administrador del Sistema', administratorEmail, hash]);
     console.log('Cuenta inicial de Administrador del Sistema creada. Cambia su contraseña tras el primer acceso.');
   }
 }
@@ -181,10 +188,16 @@ app.get('/api/customers', authenticate, allowRoles(...customerRoles), async (req
 });
 app.post('/api/customers', authenticate, allowRoles(...customerRoles), uploadCustomerPhoto, async (req, res, next) => {
   try {
-    const result = await customerAdministration.create(req.body, req.file);
+    const workshopId = req.body.workshopId || null;
+    if (req.user.roleCode === 'RECEPTIONIST' && !workshopId) return res.status(400).json({ message: 'Selecciona un taller autorizado para el nuevo cliente.' });
+    if (workshopId && !await customerRepository.workshopAllowed(workshopId, req.user)) return res.status(403).json({ message: 'Taller no disponible o fuera de tu alcance.' });
+    const result = await customerAdministration.create(req.body, req.file, null, workshopId, async (connection, id, customer) => {
+      await customerActivity(req.user.id, id, null, 'CLIENTE_CREADO', 'Registro de expediente de cliente', connection);
+      if (workshopId) await customerActivity(req.user.id, id, workshopId, 'CLIENTE_ASOCIADO_TALLER', 'Asociación inicial del cliente', connection);
+      const { photoFilename, userId, ...profile } = customer;
+      await audit(req.user.id, 'CREATE_CUSTOMER', 'CUSTOMER', String(id), 'Registro de cliente exitoso', null, profile, connection);
+    });
     if (!result.ok) return res.status(result.statusCode || 409).json({ message: result.message });
-    await customerActivity(req.user.id, result.id, null, 'CLIENTE_CREADO', 'Registro de expediente de cliente');
-    await audit(req.user.id, 'CREATE_CUSTOMER', 'CUSTOMER', String(result.id), 'Registro de cliente exitoso', null, result.customer);
     return res.status(201).json({ message: 'Cliente registrado exitosamente.', customer: { id: result.id, fullName: `${result.customer.firstNames} ${result.customer.firstLastName}` } });
   } catch (error) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
@@ -197,10 +210,12 @@ app.get('/api/customers/me', authenticate, allowRoles('CLIENT'), async (req, res
 app.post('/api/customers/me', authenticate, allowRoles('CLIENT'), uploadCustomerPhoto, async (req, res, next) => {
   try {
     if (await customerRepository.findByUserId(req.user.id)) return res.status(409).json({ message: 'Tu expediente ya existe. Usa Mi perfil para actualizarlo.' });
-    const result = await customerAdministration.create(req.body, req.file, req.user.id);
+    const result = await customerAdministration.create(req.body, req.file, req.user.id, null, async (connection, id, customer) => {
+      await customerActivity(req.user.id, id, null, 'CLIENTE_CREADO', 'Cliente completó su propio expediente', connection);
+      const { photoFilename, userId, ...profile } = customer;
+      await audit(req.user.id, 'CREATE_OWN_CUSTOMER_PROFILE', 'CUSTOMER', String(id), 'Registro de perfil propio', null, profile, connection);
+    });
     if (!result.ok) return res.status(result.statusCode || 409).json({ message: result.message });
-    await customerActivity(req.user.id, result.id, null, 'CLIENTE_CREADO', 'Cliente completó su propio expediente');
-    await audit(req.user.id, 'CREATE_OWN_CUSTOMER_PROFILE', 'CUSTOMER', String(result.id), 'Registro de perfil propio', null, result.customer);
     return res.status(201).json({ message: 'Tus datos se guardaron exitosamente.', customer: { id: result.id } });
   } catch (error) { if (error.statusCode) return res.status(error.statusCode).json({ message: error.message }); return next(error); }
 });
@@ -215,8 +230,17 @@ app.put('/api/customers/me', authenticate, allowRoles('CLIENT'), uploadCustomerP
   } catch (error) { if (error.statusCode) return res.status(error.statusCode).json({ message: error.message }); return next(error); }
 });
 // Solo el Administrador del Sistema puede modificar expedientes de clientes.
-app.put('/api/customers/:id', authenticate, allowRoles('SYSTEM_ADMIN'), uploadCustomerPhoto, async (req, res, next) => {
+app.get('/api/customers/:id', authenticate, allowRoles(...customerRoles), async (req, res, next) => {
   try {
+    if (!await customerRepository.canAccess(req.params.id, req.user)) return res.status(403).json({ message: 'Cliente fuera de tus talleres.' });
+    const customer = await customerRepository.findById(req.params.id);
+    if (!customer) return res.status(404).json({ message: 'Cliente no encontrado.' });
+    return res.json({ customer });
+  } catch (error) { return next(error); }
+});
+app.put('/api/customers/:id', authenticate, allowRoles('SYSTEM_ADMIN', 'RECEPTIONIST'), allow('customers.update'), uploadCustomerPhoto, async (req, res, next) => {
+  try {
+    if (!await customerRepository.canAccess(req.params.id, req.user)) return res.status(403).json({ message: 'Cliente fuera de tus talleres.' });
     const before = await customerRepository.findById(req.params.id);
     if (!before) return res.status(404).json({ message: 'Cliente no encontrado.' });
     const result = await customerAdministration.update(req.params.id, req.body, req.user, req.file);
@@ -239,20 +263,24 @@ app.patch('/api/customers/:id/status', authenticate, allowRoles('SYSTEM_ADMIN'),
     return res.json({ message: suspended ? 'Cliente suspendido exitosamente.' : 'Cliente activado exitosamente.' });
   } catch (error) { return next(error); }
 });
-app.put('/api/customers/:id/workshop', authenticate, allowRoles('SYSTEM_ADMIN'), async (req, res, next) => {
+app.put('/api/customers/:id/workshop', authenticate, allowRoles('SYSTEM_ADMIN', 'RECEPTIONIST'), allow('customers.workshop.associate'), async (req, res, next) => {
   try {
     if (!/^\d+$/.test(String(req.body.workshopId || ''))) return res.status(400).json({ message: 'El taller no es válido.' });
     if (!await customerRepository.findById(req.params.id)) return res.status(404).json({ message: 'Cliente no encontrado.' });
+    if (!await customerRepository.canAccess(req.params.id, req.user)) return res.status(403).json({ message: 'Cliente fuera de tus talleres.' });
+    if (!await customerRepository.workshopAllowed(req.body.workshopId, req.user)) return res.status(403).json({ message: 'Taller fuera de tu alcance o no disponible.' });
     const workshop = await workshopRepository.findById(req.body.workshopId);
     if (!workshop || workshop.status !== 'ACTIVE') return res.status(400).json({ message: 'El taller seleccionado no está disponible.' });
     const previous = await customerRepository.workshopIds(req.params.id);
-    await customerRepository.replaceWorkshop(req.params.id, req.body.workshopId);
-    await customerActivity(req.user.id, req.params.id, req.body.workshopId, previous.length ? 'CLIENTE_CAMBIO_TALLER' : 'CLIENTE_ASOCIADO_TALLER', 'Asociación de cliente al taller actualizada');
+    if (req.user.roleCode === 'RECEPTIONIST') {
+      if (!await customerRepository.associateWorkshop(req.params.id, req.body.workshopId)) return res.json({ message: 'El cliente ya está asociado a este taller.' });
+    } else await customerRepository.replaceWorkshop(req.params.id, req.body.workshopId);
+    await customerActivity(req.user.id, req.params.id, req.body.workshopId, previous.length && req.user.roleCode === 'SYSTEM_ADMIN' ? 'CLIENTE_CAMBIO_TALLER' : 'CLIENTE_ASOCIADO_TALLER', 'Asociación de cliente al taller actualizada');
     return res.json({ message: 'Taller del cliente actualizado exitosamente.' });
   } catch (error) { return next(error); }
 });
-app.get('/api/workshops/options', authenticate, allowRoles(...customerRoles), async (_req, res, next) => {
-  try { return res.json(await workshopRepository.listActive()); } catch (error) { return next(error); }
+app.get('/api/workshops/options', authenticate, allowRoles(...customerRoles), async (req, res, next) => {
+  try { return res.json(req.user.roleCode === 'RECEPTIONIST' ? await customerRepository.authorizedWorkshops(req.user) : await workshopRepository.listActive()); } catch (error) { return next(error); }
 });
 app.get('/api/workshops', authenticate, allowRoles('SYSTEM_ADMIN'), async (req, res, next) => {
   try {
@@ -299,4 +327,11 @@ app.use((error, _req, res, _next) => {
 });
 
 const port = Number(process.env.PORT || 4000);
-db.getConnection().then(async c => { c.release(); await ensureSystemAdministrator(); app.listen(port, () => console.log(`API lista en http://localhost:${port}`)); }).catch(err => { console.error('No se pudo conectar a MySQL:', err.message); process.exit(1); });
+async function start() {
+  await ensureSystemAdministrator();
+  app.listen(port, () => console.log(`API lista en http://localhost:${port}`));
+}
+start().catch(error => {
+  console.error('No se pudo iniciar la API:', error.code || error.message);
+  process.exit(1);
+});

@@ -70,7 +70,9 @@ async function currentUser(id) {
 async function ensureSystemAdministrator() {
   const [found] = await db.execute(`SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id WHERE r.code='SYSTEM_ADMIN' LIMIT 1`);
   if (!found.length) {
-    const hash = await bcrypt.hash(process.env.INITIAL_BOSS_PASSWORD || 'CambiaEstaClave2026!', 12);
+    const password = process.env.INITIAL_BOSS_PASSWORD;
+    if (!password) throw new Error('Configura INITIAL_BOSS_PASSWORD.');
+    const hash = await bcrypt.hash(password, 12);
     await db.execute(`INSERT INTO users(full_name,email,password_hash,role_id) SELECT ?,?, ?,id FROM roles WHERE code='SYSTEM_ADMIN'`,
       ['Administrador del Sistema', process.env.INITIAL_SYSTEM_ADMIN_EMAIL || process.env.INITIAL_BOSS_EMAIL || 'jefe@talleroro.local', hash]);
     console.log('Cuenta inicial de Administrador del Sistema creada. Cambia su contraseña tras el primer acceso.');

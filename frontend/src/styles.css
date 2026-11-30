@@ -5,3 +5,13 @@
 .customers-module{max-width:1120px}.customers-head{margin-top:0}.customer-form{background:#fff;border:1px solid var(--line);padding:28px}.form-section+.form-section{border-top:1px solid var(--line);margin-top:28px;padding-top:25px}.form-section .eyebrow{margin-bottom:16px}.form-text{font:10px 'DM Mono';color:#8b8479}.optional-label{margin-left:8px;font:9px 'DM Mono';letter-spacing:.5px;color:#8a847b;text-transform:uppercase}.customer-actions{display:flex;justify-content:flex-end;gap:10px;border-top:1px solid var(--line);margin-top:28px;padding-top:20px}.customer-actions .btn{border-radius:0}.customers-module .alert{border-radius:0}.customers-module .table small{color:#817b70;font-size:11px;margin-top:3px}
 
 @media(max-width:850px){.login-grid{grid-template-columns:1fr}.login-intro{display:none}.side{width:62px;padding:24px 8px}.side .brand>span:not(.brand-mark),.side .nav-link:not(:has(i)),.side .nav-link{font-size:0}.side .brand{margin:0 6px 35px}.side .nav-link i{font-size:18px;text-align:center}.sidebar-user>div:not(.avatar),.sidebar-user button,.nav-title,.side hr{display:none}.content{margin-left:62px;width:calc(100% - 62px);padding:30px 20px}.hero{padding:25px}.hero-seal{display:none}header h1{font-size:28px}.header-actions .btn{font-size:0}.header-actions .btn i{font-size:15px;margin:0!important}.table{min-width:600px}.customers-head{align-items:flex-start;gap:15px}.customers-head .btn{font-size:13px;white-space:nowrap}.customer-form{padding:20px}.customer-actions{justify-content:stretch}.customer-actions .btn{flex:1}}
+
+.vehicles-module .section-head{gap:16px;flex-wrap:wrap}
+.vehicles-module .customer-actions,.vehicle-dialog .customer-actions{flex-wrap:wrap}
+.vehicle-dialog .form-section{margin-bottom:20px}
+.vehicle-dialog .table-responsive,.vehicles-module .table-responsive{max-width:100%}
+.vehicle-list .table{min-width:1520px}
+.vehicle-list .table th{white-space:nowrap}
+.vehicle-list .table td:first-child{min-width:200px;max-width:260px}
+.vehicle-list .table td:nth-child(2),.vehicle-list .table td:nth-child(3),.vehicle-list .table td:nth-child(6){white-space:nowrap}
+.vehicle-list .table td:nth-child(10){min-width:150px}

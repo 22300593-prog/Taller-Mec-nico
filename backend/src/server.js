@@ -9,6 +9,8 @@ import { mkdirSync } from 'node:fs';
 import multer from 'multer';
 import 'dotenv/config';
 import { db } from './db.js';
+import { vehicleRoutes } from './modules/vehicles/vehicleRoutes.js';
+import { repairRoutes } from './modules/repairs/repairRoutes.js';
 import { authenticate, allow, allowRoles, audit, hashResetToken, tokenFor } from './auth.js';
 import { CustomerRepository } from './modules/customers/customerRepository.js';
 import { CustomerAdministrationFacade } from './modules/customers/customerAdministrationFacade.js';
@@ -25,6 +27,9 @@ app.use(helmet()); app.use(cors({ origin: allowedOrigins })); app.use(express.js
 // Documentación estática del proyecto, incluida la guía interactiva de Fase 3.
 app.use('/docs', express.static(path.resolve('docs')));
 app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false }));
+
+app.use('/api/vehicles', vehicleRoutes(db));
+app.use('/api/repairs', repairRoutes(db));
 
 const customerRoles = ['SYSTEM_ADMIN', 'RECEPTIONIST', 'SECRETARY'];
 const postalRoles = [...customerRoles, 'CLIENT'];

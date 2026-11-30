@@ -3,7 +3,8 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server.js",
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "setup:workshop": "node scripts/setup-workshop.js"
   },
   "dependencies": {
     "archify": "^0.0.4",
